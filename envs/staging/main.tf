@@ -1,0 +1,53 @@
+provider "scalingo" {
+  region = "osc-fr1"
+}
+
+locals {
+  env_vars = {
+    DJANGO_SETTINGS_MODULE          = "config.settings.production"
+    DJANGO_ALLOWED_HOSTS            = "nitrates-staging.osc-fr1.scalingo.io"
+    DJANGO_CACHE_BACKEND            = "django.core.cache.backends.locmem.LocMemCache"
+    DJANGO_CACHE_LOCATION           = "nitrates-staging-cache"
+    DJANGO_ADMIN_OTP_REQUIRED       = "False"
+    ENV_NAME                        = "staging"
+    COMPRESS_ENABLED                = "False"
+    DISABLE_COLLECTSTATIC           = "1"
+    NPM_NO_BUILD                    = "true"
+    DJANGO_AWS_S3_ENDPOINT_URL      = "https://noop.invalid"
+    DJANGO_AWS_ACCESS_KEY_ID        = "noop"
+    DJANGO_AWS_SECRET_ACCESS_KEY    = "noop"
+    DJANGO_AWS_STORAGE_BUCKET_NAME  = "noop"
+    DJANGO_AWS_UPLOAD_BUCKET_NAME   = "noop"
+    DJANGO_AWS_S3_REGION_NAME       = "fr-par"
+    SENDINBLUE_API_KEY              = "noop"
+    SENDINBLUE_WEBHOOK_SECRET       = "noop"
+    SENTRY_DSN                      = "https://0@0.ingest.sentry.io/0"
+    SENTRY_KEY                      = "noop"
+    DJANGO_CELERY_BROKER_URL        = "memory://"
+  }
+}
+
+module "nitrates_staging" {
+  source = "../../modules/scalingo-app"
+
+  app_name        = "nitrates-staging"
+  project_id      = "prj-b0e875d3-5bfb-4a5d-8f0f-da5ea321a588" # incubateur-agriculture/nitrates (Min. Agriculture, ne PAS changer)
+  stack           = "scalingo-24"
+  force_https     = true
+  postgresql_plan = "postgresql-starter-512"
+  web_size        = "S"
+  web_amount      = 1
+  worker_amount   = 0
+
+  env_vars           = local.env_vars
+  sensitive_env_vars = local.sensitive_env_vars
+}
+
+output "app_url" {
+  value = module.nitrates_staging.app_url
+}
+
+output "git_url" {
+  value     = module.nitrates_staging.git_url
+  sensitive = true
+}

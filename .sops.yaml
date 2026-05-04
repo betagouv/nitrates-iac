@@ -1,0 +1,4 @@
+creation_rules:
+  - path_regex: envs/.*/secrets\.enc\.yaml$
+    encrypted_regex: "^(.*)$"
+    age: age1lxp8nldv8d43tyhf8mt3mx7mmu59lh60cu7jpvtf80uxvfq6gshqze0wx5
