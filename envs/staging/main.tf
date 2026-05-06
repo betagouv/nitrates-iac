@@ -24,6 +24,13 @@ locals {
     SENTRY_DSN                      = "https://0@0.ingest.sentry.io/0"
     SENTRY_KEY                      = "noop"
     DJANGO_CELERY_BROKER_URL        = "memory://"
+
+    # GDAL installe via Aptfile (gdal-bin + libgdal-dev) sur scalingo-24.
+    # Ces vars rendent les libs apt visibles depuis le runtime Python/Django.
+    # Cf. https://doc.scalingo.com/platform/app/app-with-gdal
+    PYTHONPATH                      = "/app/.apt/usr/lib/python3/dist-packages/"
+    LD_LIBRARY_PATH                 = "/app/.apt/usr/lib/x86_64-linux-gnu/blas/:/app/.apt/usr/lib/x86_64-linux-gnu/lapack/"
+    PROJ_LIB                        = "/app/.apt/usr/share/proj"
   }
 }
 
