@@ -6,6 +6,7 @@ locals {
   env_vars = {
     DJANGO_SETTINGS_MODULE          = "config.settings.production"
     DJANGO_ALLOWED_HOSTS            = "nitrates-staging.osc-fr1.scalingo.io"
+    DJANGO_ENVERGO_NITRATES_DOMAIN  = "nitrates-staging.osc-fr1.scalingo.io"
     DJANGO_CACHE_BACKEND            = "django.core.cache.backends.locmem.LocMemCache"
     DJANGO_CACHE_LOCATION           = "nitrates-staging-cache"
     DJANGO_ADMIN_OTP_REQUIRED       = "False"
