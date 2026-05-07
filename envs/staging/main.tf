@@ -31,6 +31,11 @@ locals {
     # quand Sandre est revenu.
     SKIP_NITRATES_ZV_IMPORT         = "1"
 
+    # Lockdown staging : tant qu'on n'ouvre pas le simulateur au public,
+    # toute requete anonyme est redirigee vers le login Django admin.
+    # A repasser a "False" le jour de la mise en ligne publique.
+    DJANGO_LOCKDOWN_BEHIND_LOGIN    = "True"
+
     # GDAL installe via Aptfile (gdal-bin + libgdal-dev) sur scalingo-24.
     # Ces vars rendent les libs apt visibles depuis le runtime Python/Django.
     # Cf. https://doc.scalingo.com/platform/app/app-with-gdal
