@@ -25,6 +25,12 @@ locals {
     SENTRY_KEY                      = "noop"
     DJANGO_CELERY_BROKER_URL        = "memory://"
 
+    # Sandre durablement indisponible au 2026-05-07 (HTTP 400, "No space
+    # left on device" cote serveur Sandre). On skippe l'import auto, a
+    # relancer manuellement via scalingo run --file. A repasser a "0"
+    # quand Sandre est revenu.
+    SKIP_NITRATES_ZV_IMPORT         = "1"
+
     # GDAL installe via Aptfile (gdal-bin + libgdal-dev) sur scalingo-24.
     # Ces vars rendent les libs apt visibles depuis le runtime Python/Django.
     # Cf. https://doc.scalingo.com/platform/app/app-with-gdal
