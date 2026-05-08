@@ -32,6 +32,12 @@ locals {
     # quand Sandre est revenu.
     SKIP_NITRATES_ZV_IMPORT         = "1"
 
+    # IGN ADMIN EXPRESS distribue en .7z (236 Mo metropole), notre commande
+    # ne sait que .zip. Tant qu'on n'a pas de mirror .zip, skip auto et
+    # import manuel via fichier local. A repasser a "0" + set
+    # DJANGO_NITRATES_DEPARTMENTS_URL quand un mirror .zip existe.
+    SKIP_NITRATES_DEPARTMENTS_IMPORT = "1"
+
     # Lockdown staging : tant qu'on n'ouvre pas le simulateur au public,
     # toute requete anonyme est redirigee vers le login Django admin.
     # A repasser a "False" le jour de la mise en ligne publique.
@@ -53,7 +59,7 @@ module "nitrates_staging" {
   project_id      = "prj-b0e875d3-5bfb-4a5d-8f0f-da5ea321a588" # incubateur-agriculture/nitrates (Min. Agriculture, ne PAS changer)
   stack           = "scalingo-24"
   force_https     = true
-  postgresql_plan = "postgresql-starter-1024"
+  postgresql_plan = "postgresql-starter-4096"
   web_size        = "S"
   web_amount      = 1
   worker_amount   = 0
