@@ -53,7 +53,7 @@ module "nitrates_staging" {
   project_id      = "prj-b0e875d3-5bfb-4a5d-8f0f-da5ea321a588" # incubateur-agriculture/nitrates (Min. Agriculture, ne PAS changer)
   stack           = "scalingo-24"
   force_https     = true
-  postgresql_plan = "postgresql-starter-512"
+  postgresql_plan = "postgresql-starter-1024"
   web_size        = "S"
   web_amount      = 1
   worker_amount   = 0
