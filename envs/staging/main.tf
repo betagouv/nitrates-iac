@@ -32,12 +32,6 @@ locals {
     # quand Sandre est revenu.
     SKIP_NITRATES_ZV_IMPORT         = "1"
 
-    # IGN ADMIN EXPRESS distribue en .7z (236 Mo metropole), notre commande
-    # ne sait que .zip. Tant qu'on n'a pas de mirror .zip, skip auto et
-    # import manuel via fichier local. A repasser a "0" + set
-    # DJANGO_NITRATES_DEPARTMENTS_URL quand un mirror .zip existe.
-    SKIP_NITRATES_DEPARTMENTS_IMPORT = "1"
-
     # Lockdown staging : tant qu'on n'ouvre pas le simulateur au public,
     # toute requete anonyme est redirigee vers le login Django admin.
     # A repasser a "False" le jour de la mise en ligne publique.
