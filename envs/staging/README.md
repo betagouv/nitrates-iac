@@ -2,100 +2,85 @@
 
 Cible : app Scalingo `nitrates-staging` (region `osc-fr1`, projet `incubateur-agriculture/nitrates`).
 
-## Premier setup (machine vierge)
+URL publique : https://nitrates-staging.osc-fr1.scalingo.io (lockdown actif, redirige vers login admin pour les anonymes).
 
-Voir [setup-local](../../docs/setup-local.md) pour la generation des cles et secrets.
+## Quickstart
 
-Une fois `tofu init` reussi et secrets chiffres :
+Depuis ce dossier, machine deja setup (cf. [`../../docs/setup-local.md`](../../docs/setup-local.md)) :
 
 ```bash
-cd envs/staging
-
-# 1. Importer l'app et l'addon Postgres existants (crees a la main avant Tofu)
-tofu import 'module.nitrates_staging.scalingo_app.this' nitrates-staging
-tofu import 'module.nitrates_staging.scalingo_addon.postgresql' \
-  'nitrates-staging:ad-67f1d846-0336-4197-a751-48c3f454d1e9'
-
-# Note: les container_types (web, worker) ne sont pas encore crees cote Scalingo
-# tant que l'app n'a pas recu son premier deploy. Voir section "Phase 2" plus bas.
-
-# 2. Verifier le diff (downsize Postgres 4096 -> 512, ajout env vars)
+# Voir le diff entre Tofu et la realite Scalingo
 tofu plan
 
-# 3. Apply (si plan OK)
+# Pousser un changement
 tofu apply
 
-# 4. Recuperer l'URL git pour deployer le code applicatif
+# Editer un secret
+sops secrets.enc.yaml
+tofu apply
+
+# Recuperer l'URL git pour push code
 tofu output -raw git_url
 ```
 
-## Phase 2 : premier deploy du code applicatif
+## Que controle ce dossier
 
-```bash
-cd ~/Data/betagouv/deploy/envergo-nitrates
+- L'app Scalingo `nitrates-staging` (existence, stack `scalingo-24`, force_https, project_id, etc.)
+- L'addon PostgreSQL (plan : `starter-4096`)
+- Les env vars Django (production settings, S3 noop, lockdown, secrets via SOPS)
+- Le ratachement au projet Scalingo `incubateur-agriculture/nitrates`
 
-# Une seule fois : ajouter le remote
-git remote add scalingo "$(cd ~/Data/betagouv/dev/nitrates-iac/envs/staging && tofu output -raw git_url)"
+## Que ce dossier ne controle PAS
 
-# Push (declenche build + post_deploy.sh => migrate)
-git push scalingo deploy/staging:master
+- Les container_types (`web`, `worker`) : geres par Scalingo via le `Procfile` du repo applicatif. Voir variable `manage_containers` dans le module pour reprendre le controle si besoin.
+- Le code applicatif lui-meme : `git push scalingo` depuis le worktree `~/Data/betagouv/deploy/envergo-nitrates`.
+- Les imports SIG : laneces par `bin/post_deploy.sh` au deploy (departments) ou en manuel (ZV nitrates). Voir runbook.
 
-# Surveiller
-scalingo --app nitrates-staging logs --follow
-```
+## Workflow type
 
-A ce stade Scalingo cree automatiquement :
-- container_type `web` × 1 (taille S par defaut)
-- container_type `worker` × 1 (taille S par defaut) **<-- on n'en veut pas**
+### Modification d'env var non sensible
 
-## Phase 3 : reprise du controle Tofu sur les containers
+1. Edit `main.tf` (les valeurs en dur dans `local.env_vars`)
+2. `tofu plan` (verifier le diff)
+3. `tofu apply`
 
-```bash
-# 1. Scaler le worker a 0 (on n'en a pas besoin pour nitrates)
-scalingo --app nitrates-staging scale worker:0
+### Modification d'un secret
 
-# 2. Editer envs/staging/main.tf pour passer manage_containers = true
-#    (cf. exemple plus bas)
+1. `sops secrets.enc.yaml` ouvre l'editeur
+2. Modifier la valeur, sauvegarder
+3. `tofu plan` (le diff montrera `(sensitive value)` change)
+4. `tofu apply`
 
-# 3. Importer les container_types existants
-cd ~/Data/betagouv/dev/nitrates-iac/envs/staging
-tofu import 'module.nitrates_staging.scalingo_container_type.web[0]'    'nitrates-staging:web'
-tofu import 'module.nitrates_staging.scalingo_container_type.worker[0]' 'nitrates-staging:worker'
+### Deploy d'un nouveau code applicatif
 
-# 4. Verifier le diff (Tofu ne doit rien vouloir changer si web=S/1 et worker=S/0)
-tofu plan
-tofu apply
-```
+Pas dans ce dossier : direction `~/Data/betagouv/deploy/envergo-nitrates`, puis `git push scalingo deploy/staging:master`. Voir [`../../docs/runbook.md`](../../docs/runbook.md).
 
-Diff dans `main.tf` :
-```hcl
-module "nitrates_staging" {
-  ...
-  manage_containers = true   # <-- ajouter cette ligne
-}
-```
+### Imports SIG manuels (ZV nitrates)
 
-## Utilisation quotidienne
+Voir section "Imports SIG > ZV nitrates (manuel staging)" dans le runbook.
 
-```bash
-tofu plan
-tofu apply
-```
-
-Les variables d'env (`SCALINGO_API_TOKEN`, `SCALINGO_REGION`, `TF_VAR_encryption_passphrase`, `SOPS_AGE_KEY_FILE`) sont supposees deja exportees dans `~/.config/zsh/secrets.zsh`.
-
-## Editer les secrets
-
-```bash
-sops secrets.enc.yaml
-# (modifie, sauvegarde, le fichier reste chiffre)
-git add secrets.enc.yaml
-tofu apply  # pousse les nouveaux secrets vers Scalingo
-```
-
-## Outputs apres apply
+## Outputs
 
 ```bash
 tofu output app_url       # https://nitrates-staging.osc-fr1.scalingo.io
-tofu output -raw git_url  # git@ssh.osc-fr1.scalingo.com:nitrates-staging.git
+tofu output -raw git_url  # git@ssh.osc-fr1.scalingo.com:nitrates-staging.git (sensitive, pas affiche par defaut)
 ```
+
+## Etat actuel des toggles
+
+| Variable | Valeur | Effet |
+|---|---|---|
+| `SKIP_NITRATES_ZV_IMPORT` | `1` | Auto-import ZV depuis Sandre **off** (Sandre instable). Import manuel via `--file` (cf. runbook). |
+| (pas de SKIP departments) | — | Auto-import departments depuis IGN data.geopf.fr **on**, .7z 250 Mo, decompresse via py7zr. |
+| `DJANGO_LOCKDOWN_BEHIND_LOGIN` | `True` | Toute requete anonyme redirige vers `/<ADMIN_URL>/login/`. A repasser a `False` pour ouverture publique. |
+| Postgres plan | `starter-4096` | Pour absorber `ST_SimplifyPreserveTopology` runtime sans OOM. Re-downsizable a `512` quand simplification materialisee cote DB. |
+
+## Etat passephrase / cle
+
+| Quoi | Comment recuperer |
+|---|---|
+| Privkey age (decryption secrets) | `~/.config/sops/age/keys.txt` (locale) |
+| Passphrase state Tofu | `$TF_VAR_encryption_passphrase` (depuis `~/.config/zsh/secrets.zsh`) |
+| Token API Scalingo | `$SCALINGO_API_TOKEN` (idem) |
+
+Tous chargees automatiquement si shell ouvert apres setup. Sinon `source ~/.zshrc`.

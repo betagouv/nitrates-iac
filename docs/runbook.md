@@ -1,96 +1,51 @@
 # Runbook ops
 
-Procedures operationnelles pour le deploiement nitrates.
+Procedures operationnelles pour `nitrates-staging`. Pour la prod (a venir), copier-adapter.
 
 ## Prerequis
 
-- Outils installes : `tofu`, `sops`, `age`, `scalingo` (cf. [README](../README.md)).
-- Cle age locale generee, pubkey commitee dans `.sops.yaml`.
-- `SCALINGO_API_TOKEN`, `SCALINGO_REGION=osc-fr1`, `TF_ENCRYPTION_PASSPHRASE` exportes.
-- Worktree de deploy code applicatif : `~/Data/betagouv/deploy/envergo-nitrates` (branche `deploy/staging`).
+- Outils : `tofu`, `sops`, `age`, `scalingo` (cf. [setup-local.md](setup-local.md))
+- Cle age locale + pubkey commitee dans `.sops.yaml`
+- Env vars exportees dans `~/.config/zsh/secrets.zsh` :
+  - `SCALINGO_API_TOKEN`
+  - `SCALINGO_REGION=osc-fr1`
+  - `TF_VAR_encryption_passphrase`
+  - `SOPS_AGE_KEY_FILE=~/.config/sops/age/keys.txt`
+- Worktree de deploy code applicatif : `~/Data/betagouv/deploy/envergo-nitrates` (branche `deploy/staging`)
 
-## Premier deploy (staging, app deja creee a la main)
+Verifier en une commande :
+
+```bash
+[ -n "$SCALINGO_API_TOKEN" ]            && echo "SCALINGO_API_TOKEN OK"            || echo "SCALINGO_API_TOKEN MISSING"
+[ -n "$SCALINGO_REGION" ]               && echo "SCALINGO_REGION OK"               || echo "SCALINGO_REGION MISSING"
+[ -n "$TF_VAR_encryption_passphrase" ]  && echo "TF_VAR_encryption_passphrase OK"  || echo "TF_VAR_encryption_passphrase MISSING"
+[ -n "$SOPS_AGE_KEY_FILE" ]             && echo "SOPS_AGE_KEY_FILE OK"             || echo "SOPS_AGE_KEY_FILE MISSING"
+```
+
+---
+
+## Daily : update env vars / secrets
 
 ```bash
 cd ~/Data/betagouv/dev/nitrates-iac/envs/staging
 
-# Verifier que l'auth est bonne et que l'app est visible
-scalingo apps | grep nitrates-staging
+# Pour les env vars non sensibles : edit envs/staging/main.tf
+# Pour les secrets : sops envs/staging/secrets.enc.yaml
 
-# Recuperer l'addon ID Postgres existant
-scalingo --app nitrates-staging addons
-# Note l'ID de l'addon postgresql (ad-XXXX-...)
-
-# Init Tofu
-tofu init
-
-# Creer les secrets
-cp secrets.enc.yaml.example secrets.enc.yaml
-# Generer les valeurs :
-#   openssl rand -base64 50  # pour DJANGO_SECRET_KEY
-#   openssl rand -base64 50  # pour DJANGO_HASH_SALT_KEY
-#   echo "$(openssl rand -hex 4)-admin/"  # pour DJANGO_ADMIN_URL
-# Remplir secrets.enc.yaml puis :
-sops --encrypt --in-place secrets.enc.yaml
-
-# Importer les ressources existantes (ATTENTION : remplacer l'addon ID par celui releve)
-tofu import module.nitrates_staging.scalingo_app.this nitrates-staging
-tofu import module.nitrates_staging.scalingo_addon.postgresql <addon-id>
-tofu import 'module.nitrates_staging.scalingo_container_type.web' nitrates-staging:web
-tofu import 'module.nitrates_staging.scalingo_container_type.worker' nitrates-staging:worker
-
-# Verifier le diff (en particulier le downsize Postgres 4096 -> 512)
-tofu plan
-
-# Apply
-tofu apply
-
-# Recuperer l'URL git
-tofu output -raw git_url
-```
-
-Apres `tofu apply`, les env vars sont setees et le scaling est en place. **L'app n'a pas encore de code deploye.**
-
-## Deployer le code applicatif
-
-```bash
-cd ~/Data/betagouv/deploy/envergo-nitrates
-
-# Une seule fois : ajouter le remote
-git remote add scalingo "$(cd ~/Data/betagouv/dev/nitrates-iac/envs/staging && tofu output -raw git_url)"
-
-# Push (Scalingo build a partir d'ici)
-git push scalingo deploy/staging:master
-
-# Surveiller le build
-scalingo --app nitrates-staging logs --follow
-```
-
-Le `Procfile` du repo applicatif contient :
-- `postcompile: bash bin/build_assets.sh` — compile les assets (npm, collectstatic, compilemessages).
-- `web: bash bin/start_web.sh` — gunicorn.
-- `postdeploy: bash bin/post_deploy.sh` — `python manage.py migrate`.
-
-Donc apres push, Scalingo build, lance `migrate`, puis demarre `web`.
-
-## Daily : update env vars
-
-```bash
-cd ~/Data/betagouv/dev/nitrates-iac/envs/staging
-# Editer le fichier secrets ou les env vars dans main.tf
-sops secrets.enc.yaml             # secrets
-# OU edit envs/staging/main.tf    # env vars non sensibles
 tofu plan
 tofu apply
 ```
 
-Pas besoin de `git push scalingo` apres : seules les env vars sont mises a jour, l'app redemarre automatiquement.
+L'app redemarre automatiquement apres `apply` (Tofu trigger un restart Scalingo). Pas besoin de `git push scalingo` apres une simple modif env var.
 
 ## Daily : voir les logs
 
 ```bash
 scalingo --app nitrates-staging logs --follow
 scalingo --app nitrates-staging logs -n 200
+
+# Filtrer les vraies erreurs en suivant en temps reel :
+scalingo --app nitrates-staging logs --follow | grep -E "Traceback|ERROR|status=5"
 ```
 
 ## Daily : ouvrir un shell dans l'app
@@ -101,56 +56,277 @@ scalingo --app nitrates-staging run bash
 scalingo --app nitrates-staging run python manage.py shell
 ```
 
-## Daily : import dataset SIG
+## Daily : deployer un nouveau commit applicatif
 
-(Place-holder, sera renseigne quand les imports seront stabilises.)
+Pre-requis : remote `scalingo` ajoute (cf. "Premier deploy" plus bas).
 
 ```bash
-# Depuis un dyno one-off
-scalingo --app nitrates-staging run bash
-# A l'interieur :
-curl -L -o /tmp/zv.zip <URL_PUBLIQUE_SANDRE>
-unzip /tmp/zv.zip -d /tmp/zv
-python manage.py import_nitrates_zv --file /tmp/zv/<fichier.shp>
+cd ~/Data/betagouv/deploy/envergo-nitrates
+
+# Recuperer le code a deployer (depuis le repo applicatif, alignement
+# strict sur ce qui est sur origin-betagouv/main par exemple)
+git fetch origin-betagouv
+git reset --hard origin-betagouv/main   # ou merge --ff-only, selon contexte
+
+# Push : declenche build + post_deploy.sh
+git push scalingo deploy/staging:master
 ```
 
-## Rollback du code
+Le `Procfile` du repo applicatif fait :
+1. `postcompile: bash bin/build_assets.sh` — npm build, collectstatic, compilemessages
+2. `web: bash bin/start_web.sh` — gunicorn
+3. `postdeploy: bash bin/post_deploy.sh` — `manage.py migrate` puis imports SIG (cf. ci-dessous)
+
+---
+
+## Imports SIG
+
+### Departments (auto au deploy)
+
+Source : IGN ADMIN EXPRESS COG, telechargee a chaque deploy depuis `data.geopf.fr` (URL stable, fichier .7z 250 Mo, decompresse via `py7zr`).
+
+Skipper si IGN down :
+
+```bash
+scalingo --app nitrates-staging env-set SKIP_NITRATES_DEPARTMENTS_IMPORT=1
+scalingo --app nitrates-staging restart
+```
+
+Re-activer apres :
+
+```bash
+scalingo --app nitrates-staging env-unset SKIP_NITRATES_DEPARTMENTS_IMPORT
+scalingo --app nitrates-staging restart
+```
+
+### ZV nitrates (manuel staging)
+
+Sandre est instable, donc l'auto-import est **off** par defaut sur staging (`SKIP_NITRATES_ZV_IMPORT=1`).
+
+Procedure manuelle quand on a un fichier local (.shp ou .zip) :
+
+**1. Preparer un script local** `/tmp/import_zv_remote.sh` (executable, voir backup local de Max ou recreer) :
+
+```bash
+#!/bin/bash
+set -e
+WORK="${HOME}/zv_import"
+mkdir -p "${WORK}"
+unzip -o /tmp/uploads/ZoneVuln_delimitation_EU-shp-2026-05-06.zip -d "${WORK}"
+SHP=$(find "${WORK}" -name "*.shp" | head -1)
+echo "Found shapefile: $SHP"
+cd "${HOME}"
+python manage.py import_nitrates_zv --file "$SHP"
+```
+
+(Adapter le nom du .zip a ce que tu as en local.)
+
+**2. Lancer dans un terminal natif (TTY requis)** :
+
+```bash
+scalingo --app nitrates-staging run \
+  --file /Users/max/Data/betagouv/raw_bdd/mvp/ZoneVuln_delimitation_EU-shp-2026-05-06.zip \
+  --file /tmp/import_zv_remote.sh \
+  -- bash /tmp/uploads/import_zv_remote.sh
+```
+
+L'import est idempotent (cle naturelle Sandre : `inspireid`, fallback `CdEuZoneVu`). Rejouer N fois = meme resultat qu'1 fois.
+
+Quand Sandre redevient stable, basculer en auto :
+
+```bash
+scalingo --app nitrates-staging env-unset SKIP_NITRATES_ZV_IMPORT
+scalingo --app nitrates-staging restart
+```
+
+---
+
+## Rotation des secrets
+
+### DJANGO_SECRET_KEY / DJANGO_HASH_SALT_KEY / DJANGO_ADMIN_URL
+
+Generer les valeurs **dans un autre terminal** (ne PAS les coller dans un transcript de chat) :
+
+```bash
+openssl rand -base64 50 | tr -d '\n'         # SECRET_KEY
+openssl rand -base64 50 | tr -d '\n'         # HASH_SALT_KEY
+echo "$(openssl rand -hex 4)-admin/"          # ADMIN_URL
+```
+
+Editer `secrets.enc.yaml` :
+
+```bash
+cd ~/Data/betagouv/dev/nitrates-iac/envs/staging
+sops secrets.enc.yaml
+# Coller les nouvelles valeurs dans l'editeur, sauvegarder, fermer.
+```
+
+Pousser :
+
+```bash
+tofu apply
+```
+
+L'app redemarre, toutes les sessions actives sont invalidees.
+
+Verifier post-rotation :
+
+```bash
+scalingo --app nitrates-staging env | grep -E '^DJANGO_(SECRET|HASH|ADMIN_URL)' | sed 's/=.*/=<set>/'
+# doit afficher 3 lignes <set>
+```
+
+### Password admin Django
+
+```bash
+scalingo --app nitrates-staging run python manage.py changepassword <username>
+```
+
+Interactif. Stocker le nouveau password dans 1Password.
+
+### Password Postgres (limitation Scalingo)
+
+Le user Postgres par defaut (`<app>_st_<n>`, ex `nitrates_st_9834`) est **protege patroni**. Pas rotable par `ALTER USER`, ni supprimable.
+
+**Si la `DATABASE_URL` est compromise** :
+- **Compromis acceptable** : assumer (DB non exposee publiquement, accessible uniquement via Scalingo CLI authentifie).
+- **Compromis inacceptable** : seul moyen propre = recreer l'addon Postgres (perte de donnees, downtime).
+
+**Pour la prod : creer un user app dedie des le setup initial** :
+
+```sql
+-- Une fois, juste apres provisionning de l'addon :
+CREATE USER nitrates_app WITH PASSWORD '<rand>';
+GRANT ALL PRIVILEGES ON DATABASE <db_name> TO nitrates_app;
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO nitrates_app;
+GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO nitrates_app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO nitrates_app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO nitrates_app;
+```
+
+Puis override `DATABASE_URL` cote Scalingo pour pointer sur `nitrates_app` au lieu du user systeme. Le user `nitrates_app` est rotable a volonte.
+
+---
+
+## Rollback du code applicatif
 
 ```bash
 # Lister les deployments
 scalingo --app nitrates-staging deployments
 
-# Re-deployer un commit precedent
+# Re-deployer un commit precedent depuis le worktree applicatif
+cd ~/Data/betagouv/deploy/envergo-nitrates
 git push scalingo <sha>:master --force
 ```
 
-## Rollback de l'infra
+## Rollback de l'infra Tofu
 
-Tofu state encrypte commite => `git checkout <sha-precedent> envs/staging/terraform.tfstate && tofu apply`.
-**Attention** : un rollback du state cree des resources zombies si la realite Scalingo a evolue. Toujours `tofu plan` avant.
+```bash
+cd ~/Data/betagouv/dev/nitrates-iac/envs/staging
+
+# Voir les versions precedentes du state (chiffre, illisible direct, mais
+# l'historique git existe)
+git log --oneline envs/staging/terraform.tfstate
+
+# Restaurer le state d'un commit precedent (DANGEREUX, lis ce qui suit)
+git checkout <sha-precedent> -- envs/staging/terraform.tfstate
+
+# Verifier le diff que Tofu va appliquer (CRUCIAL)
+tofu plan
+
+# Si OK, appliquer
+tofu apply
+```
+
+**Attention** : un rollback du state cree des **resources zombies** si la realite Scalingo a evolue entre temps. **Toujours `tofu plan` avant**, bien lire le diff. Si le diff propose des `destroy` inattendus, abandonner.
 
 ## Recreer l'app from scratch (cas extreme)
 
+Pour staging vide, sans donnees critiques, on peut tout casser et recommencer :
+
 ```bash
-# Etape 1 : detruire ce que Tofu connait
 cd ~/Data/betagouv/dev/nitrates-iac/envs/staging
+
+# 1. Detruire ce que Tofu connait (app + addon Postgres)
 tofu destroy
 
-# Etape 2 : recreer
+# 2. Recreer
 tofu apply
 
-# Etape 3 : redeployer le code
+# 3. Redeployer le code
 cd ~/Data/betagouv/deploy/envergo-nitrates
 git push scalingo deploy/staging:master --force
 ```
+
+Apres le push, le `post_deploy.sh` re-fait le `migrate` + import auto departments depuis IGN. ZV nitrates : import manuel a refaire (cf. plus haut).
+
+**Ne pas faire ca en prod** sans plan de backup/restore explicite.
+
+---
+
+## Premier deploy (machine vierge, app deja provisionnee a la main)
+
+C'est ce qu'on a fait pour staging. Pour reference, ou pour reproduire en prod :
+
+```bash
+cd ~/Data/betagouv/dev/nitrates-iac/envs/staging
+
+# Verifier que l'app est visible cote Scalingo
+scalingo apps | grep nitrates-staging
+
+# Recuperer l'addon Postgres ID
+scalingo --app nitrates-staging addons
+# Note l'ID (ad-XXXX-...)
+
+# Init Tofu (telecharge providers, valide la config)
+tofu init
+
+# Creer secrets.enc.yaml (cf. section "Rotation" plus haut, mais pour la 1ere fois)
+cp secrets.enc.yaml.example secrets.enc.yaml
+# Generer 3 valeurs, coller dedans, puis :
+sops --encrypt --in-place secrets.enc.yaml
+
+# Importer les ressources existantes dans le state Tofu
+tofu import 'module.nitrates_staging.scalingo_app.this' nitrates-staging
+tofu import 'module.nitrates_staging.scalingo_addon.postgresql' '<addon-id-releve>'
+
+# Note : containers (web, worker) seront imported APRES le 1er deploy
+# (ils n'existent pas tant qu'aucun code n'a tourne).
+
+# Verifier le diff
+tofu plan
+
+# Apply (1er apply)
+tofu apply
+
+# Recuperer l'URL git Scalingo
+tofu output -raw git_url
+```
+
+## Premier push code
+
+```bash
+cd ~/Data/betagouv/deploy/envergo-nitrates  # worktree dedie deploy
+
+# Une seule fois : ajouter le remote
+git remote add scalingo "$(cd ~/Data/betagouv/dev/nitrates-iac/envs/staging && tofu output -raw git_url)"
+
+# Push initial
+git push scalingo deploy/staging:master
+
+# Surveiller
+scalingo --app nitrates-staging logs --follow
+```
+
+---
 
 ## Debug : env var manquante au boot
 
 Symptomes : l'app crash au demarrage, `scalingo logs` montre `KeyError` ou `ImproperlyConfigured`.
 
 ```bash
-# Lister les env vars actuellement setees
-scalingo --app nitrates-staging env
+# Lister les env vars actuellement setees (sans afficher les valeurs sensibles)
+scalingo --app nitrates-staging env | sed -E 's/=(.*PASSWORD|.*KEY|.*TOKEN|.*URL|.*SECRET).*/=<redacted>/'
 
 # Comparer avec ce que Tofu pense avoir mis
 tofu state show 'module.nitrates_staging.scalingo_app.this' | grep -A 100 environment
@@ -158,8 +334,21 @@ tofu state show 'module.nitrates_staging.scalingo_app.this' | grep -A 100 enviro
 
 Si une var manque dans l'app mais existe dans le state Tofu : `tofu apply -refresh-only` puis `tofu apply`.
 
-## Limites
+## Debug : DB en recovery mode
 
-- Pas de CI : les apply se font manuellement en local. Risque de drift entre apply et reality si plusieurs personnes manipulent en meme temps.
-- Pas de locking : si deux personnes lancent `tofu apply` en meme temps, le state se corrompt. Coordination manuelle.
-- Pas de prod : la procedure prod sera definie quand on creera `envs/prod/`.
+Symptome : `OperationalError: FATAL: the database system is in recovery mode` dans les logs Django, 500 sur les vues qui touchent la DB.
+
+Causes possibles :
+- Crash physique transitoire de l'instance Postgres Scalingo (recovery automatique 5-30s)
+- OOM kill si la query est trop lourde pour le plan d'addon (`/geojson/zv/` avec `starter-512` → OOM systematique)
+
+Action :
+1. Attendre 1-2 min, retenter
+2. Si persistant : `scalingo --app nitrates-staging restart` pour reset le pool de connexions Django
+3. Si toujours persistant : verifier les logs Postgres dans le dashboard Scalingo, eventuellement upgrader le plan
+
+## Limites connues
+
+- Pas de CI : tofu apply manuel en local. Risque de drift si plusieurs personnes manipulent en meme temps.
+- Pas de locking : si deux personnes lancent `tofu apply` en meme temps, le state se corrompt.
+- Pas de prod : la procedure prod sera dans `envs/prod/` quand on creera le scaffolding.

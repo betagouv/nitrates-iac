@@ -1,8 +1,8 @@
-# Setup local Max (premier passage)
+# Setup local d'une machine
 
-Procedure step-by-step pour generer les secrets et les ranger correctement, avant le premier `tofu apply`.
+Procedure step-by-step pour configurer une machine de dev qui peut faire tourner les commandes `tofu` / `sops` / `scalingo` sur ce repo.
 
-A faire **une seule fois**. Pas de validation ni de commit a ce stade.
+A faire **une seule fois** par machine.
 
 ## 0. Verifier les outils
 
@@ -13,9 +13,13 @@ age --version         # >= 1.2
 scalingo version      # CLI Scalingo
 ```
 
-Si manquant : `brew install opentofu sops age scalingo`.
+Si manquant (macOS) :
 
-## 1. Cle age (chiffrement secrets SOPS)
+```bash
+brew install opentofu sops age scalingo
+```
+
+## 1. Cle age (chiffrement des secrets SOPS)
 
 ```bash
 mkdir -p ~/.config/sops/age
@@ -25,174 +29,144 @@ chmod 600 ~/.config/sops/age/keys.txt
 
 Le fichier contient :
 - une ligne `# created: ...`
-- une ligne `# public key: age1xxxxx...`  ← **a recuperer pour la suite**
-- une ligne avec la cle privee `AGE-SECRET-KEY-1...`  ← **ne jamais lire ni copier**
+- une ligne `# public key: age1xxxxx...` ← **a recuperer pour la suite**
+- une ligne avec la cle privee `AGE-SECRET-KEY-1...` ← **ne jamais lire ni copier**
 
 Recuperer la pubkey :
 
 ```bash
 grep '^# public key:' ~/.config/sops/age/keys.txt
-# affiche : # public key: age1qxh5z6...
 ```
-
-Copier juste la valeur `age1...`.
-
-### Ranger la pubkey
-
-Coller la pubkey dans `.sops.yaml` du repo, en remplacant le placeholder :
-
-```yaml
-creation_rules:
-  - path_regex: envs/.*/secrets\.enc\.yaml$
-    encrypted_regex: "^(.*)$"
-    age: age1qxh5z6tonidicirealpubkey...
-```
-
-### Ranger la privkey
-
-**Elle reste dans `~/.config/sops/age/keys.txt`. Ne pas la copier ailleurs.**
 
 ### Indiquer a SOPS ou trouver la privkey
 
-SOPS ne regarde **pas** automatiquement dans `~/.config/sops/age/keys.txt` selon la version. Pour eviter l'erreur `identity did not match any of the recipients`, exporter dans `~/.config/zsh/secrets.zsh` :
+SOPS ne regarde **pas** automatiquement dans `~/.config/sops/age/keys.txt` selon la version. Exporter dans `~/.config/zsh/secrets.zsh` (ou equivalent shell non versionne) :
 
 ```bash
 export SOPS_AGE_KEY_FILE=~/.config/sops/age/keys.txt
 ```
 
-Puis `source ~/.zshrc`.
+Puis `source ~/.zshrc` (ou ouvrir un nouveau shell).
 
-Optionnel mais recommande : faire un backup chiffre dans 1Password (item type "Secure Note", coller le contenu du fichier). Sinon : si tu perds ton Mac, tu perds l'acces aux secrets.
+### Etre ajoute aux destinataires SOPS du repo
 
-## 2. Passphrase chiffrement state Tofu
+Donner ta pubkey age (ligne `age1xxxxx`) a un dev existant deja autorise. Il :
+1. L'ajoute dans `.sops.yaml` (champ `age`, separe par virgule des autres pubkeys)
+2. Re-chiffre les fichiers existants pour qu'ils soient lisibles par ta cle :
+   ```bash
+   sops updatekeys envs/staging/secrets.enc.yaml
+   ```
+3. Commit + push
 
-Generer une passphrase forte :
+A partir de la, tu peux ouvrir/editer `secrets.enc.yaml` avec ta cle locale.
+
+### Backup hors-repo (recommande)
+
+Si tu perds ton Mac, tu perds l'acces aux secrets (sauf si un autre dev t'aide a re-onboarder). Backup recommande dans 1Password :
+- Item type "Secure Note" nomme `nitrates-iac age private key (<machine>)`
+- Coller le contenu integral de `~/.config/sops/age/keys.txt`
+
+## 2. Passphrase de chiffrement du state Tofu
+
+Pour decoder/encoder le `terraform.tfstate` chiffre, il faut la passphrase commune.
+
+**Si tu rejoins une equipe existante** : recuperer la passphrase via canal securise hors-repo (1Password partage, signal). Ne pas la regenerer toi-meme.
+
+**Si tu setup le repo depuis zero** : la generer une fois pour toutes :
 
 ```bash
 openssl rand -base64 32
-# exemple : XK9mP3vN7qR2bL5wY8tH4jD6sF1cZ0aE
+# exemple de sortie : XK9mP3vN7qR2bL5wY8tH4jD6sF1cZ0aE
 ```
 
-### Ranger la passphrase
-
-Trois endroits possibles, par ordre de preference :
-
-**a) 1Password (recommande)** : item dedie "nitrates-iac TF_VAR_encryption_passphrase staging".
-
-**b) Fichier shell non-versionne** :
+Stocker dans 1Password (Secure Note partagee), puis exporter dans ton shell :
 
 ```bash
 # dans ~/.config/zsh/secrets.zsh (deja utilise pour SCALINGO_API_TOKEN)
-export TF_VAR_encryption_passphrase='XK9mP3vN7qR2bL5wY8tH4jD6sF1cZ0aE'
+export TF_VAR_encryption_passphrase='<passphrase>'
 ```
 
-Note : le prefixe `TF_VAR_` est important. OpenTofu lit automatiquement `TF_VAR_<name>` et le mappe sur `var.<name>` dans le code. Pas de prefixe = la variable n'est pas vue par Tofu.
+**Note** : le prefixe `TF_VAR_` est important. OpenTofu lit automatiquement `TF_VAR_<name>` et le mappe sur `var.<name>` dans `envs/staging/encryption.tf`. Sans ce prefixe, Tofu ne voit pas la variable.
 
-Puis `source ~/.config/zsh/secrets.zsh` (ou ouvrir un nouveau shell si charge automatiquement).
+`source ~/.zshrc`.
 
-**c) Variable d'env exportee a la main a chaque session** : OK pour debug, pas pour usage regulier.
-
-## 3. Secrets Django staging
-
-Trois valeurs a generer.
-
-### DJANGO_SECRET_KEY
+## 3. Auth Scalingo
 
 ```bash
-openssl rand -base64 50 | tr -d '\n'
-# exemple : K9pX2vM7qR4nL8sT5jH3wY6bF1cZ0aE9dG2iN5oP8rT1uV4...
+scalingo login
 ```
 
-### DJANGO_HASH_SALT_KEY
+Suit le flow d'auth (browser ou token). Une fois loggue, recuperer un token API depuis le dashboard Scalingo (User > API Tokens), et l'exporter :
 
 ```bash
-openssl rand -base64 50 | tr -d '\n'
-# exemple : autre valeur, jamais reutiliser le meme rand que SECRET_KEY
+# dans ~/.config/zsh/secrets.zsh
+export SCALINGO_API_TOKEN='<token>'
+export SCALINGO_REGION='osc-fr1'
 ```
 
-### DJANGO_ADMIN_URL
+`source ~/.zshrc`.
 
-URL random pour l'admin Django (anti-bot). Format : suffixe random + `-admin/`.
-
-```bash
-echo "$(openssl rand -hex 4)-admin/"
-# exemple : 8f3e7a2c-admin/
-```
-
-### Ranger dans secrets.enc.yaml
-
-```bash
-cd ~/Data/betagouv/dev/nitrates-iac/envs/staging
-cp secrets.enc.yaml.example secrets.enc.yaml
-```
-
-Editer `secrets.enc.yaml` (en clair pour l'instant) avec les 3 valeurs generees :
-
-```yaml
-django_secret_key: "K9pX2vM7qR4nL8sT5jH3wY6bF1cZ0aE9dG2iN5oP8rT1uV4..."
-django_hash_salt_key: "autre-valeur-rand-base64-50"
-django_admin_url: "8f3e7a2c-admin/"
-```
-
-Chiffrer :
-
-```bash
-sops --encrypt --in-place secrets.enc.yaml
-```
-
-Verifier que le fichier est chiffre :
-
-```bash
-head secrets.enc.yaml
-# Doit afficher du YAML avec des champs ENC[AES256_GCM,...] et un block sops: en bas
-```
-
-Si tu vois encore les valeurs en clair => le chiffrement n'a pas marche, **ne pas committer**.
-
-### Backup hors-repo (optionnel)
-
-Les valeurs sont dans le state Tofu chiffre + dans `secrets.enc.yaml` chiffre. Si tu perds la cle age ET la passphrase => tu peux toujours les regenerer (rotation), mais Django invalidera les sessions actives. Pour staging c'est OK.
-
-Si tu veux quand meme un backup : 1Password, item "nitrates-staging Django secrets", coller les 3 valeurs.
+Demander a un membre de l'equipe d'ajouter ton compte comme **collaborator** sur l'app Scalingo `nitrates-staging` (manuel cote dashboard pour l'instant).
 
 ## 4. Verifier les env vars du shell
 
-Avant de lancer Tofu :
+Avant de lancer Tofu, tous ces checks doivent retourner OK :
 
 ```bash
-# Doivent etre tous setees (sans afficher la valeur) :
-[ -n "$SCALINGO_API_TOKEN" ] && echo "SCALINGO_API_TOKEN OK" || echo "SCALINGO_API_TOKEN MISSING"
-[ -n "$SCALINGO_REGION" ]    && echo "SCALINGO_REGION OK"    || echo "SCALINGO_REGION MISSING"
-[ -n "$TF_VAR_encryption_passphrase" ] && echo "TF_VAR_encryption_passphrase OK" || echo "TF_VAR_encryption_passphrase MISSING"
-[ -n "$SOPS_AGE_KEY_FILE" ]   && echo "SOPS_AGE_KEY_FILE OK"   || echo "SOPS_AGE_KEY_FILE MISSING"
+[ -n "$SCALINGO_API_TOKEN" ]            && echo "SCALINGO_API_TOKEN OK"            || echo "SCALINGO_API_TOKEN MISSING"
+[ -n "$SCALINGO_REGION" ]               && echo "SCALINGO_REGION OK"               || echo "SCALINGO_REGION MISSING"
+[ -n "$TF_VAR_encryption_passphrase" ]  && echo "TF_VAR_encryption_passphrase OK"  || echo "TF_VAR_encryption_passphrase MISSING"
+[ -n "$SOPS_AGE_KEY_FILE" ]             && echo "SOPS_AGE_KEY_FILE OK"             || echo "SOPS_AGE_KEY_FILE MISSING"
 ```
 
 Si une var manque : retour aux etapes 1-3 ou ajouter dans `~/.config/zsh/secrets.zsh`.
 
-## 5. Recap fichiers / variables
+## 5. Cloner et initialiser le repo
+
+```bash
+cd ~/Data/betagouv/dev   # ou ton chemin preferentiel
+git clone <url-repo-iac> nitrates-iac
+cd nitrates-iac/envs/staging
+
+# Telecharge les providers OpenTofu
+tofu init
+```
+
+Verifier qu'on peut decoder les secrets :
+
+```bash
+sops --decrypt secrets.enc.yaml | grep -E '^[a-z_]+:' | sed 's/:.*$/: <set>/'
+# Doit afficher 3 lignes <set>. Si une erreur "identity did not match
+# any of the recipients" => l'admin SOPS n'a pas encore re-chiffre pour
+# ta cle (cf. etape 1).
+```
+
+Verifier qu'on peut decoder le state :
+
+```bash
+tofu plan
+# Doit afficher "No changes" si le state est aligne avec Scalingo. Si
+# tu vois "Error: Unable to read encrypted state file", la passphrase
+# est probablement fausse ou pas exportee.
+```
+
+## 6. Recap fichiers / variables
 
 | Quoi | Ou | Versionne ? |
 |---|---|---|
-| Cle age **privee** | `~/.config/sops/age/keys.txt` | NON |
+| Cle age **privee** | `~/.config/sops/age/keys.txt` | NON (backup 1Password recommande) |
 | Cle age **publique** | `nitrates-iac/.sops.yaml` | OUI (en clair) |
-| Passphrase state Tofu | `~/.config/zsh/secrets.zsh` (env var) | NON |
-| Token API Scalingo | `~/.config/zsh/secrets.zsh` (env var) | NON |
-| 3 secrets Django (clair) | nulle part de durable | — |
-| 3 secrets Django (chiffres) | `nitrates-iac/envs/staging/secrets.enc.yaml` | OUI (chiffre) |
-| State Tofu | `nitrates-iac/envs/staging/terraform.tfstate` | OUI (chiffre) |
-
-## 6. Quand tu as fini, dis-moi
-
-A partir de la, on lance ensemble :
-
-1. `tofu init`
-2. `tofu import` × 4 (app, addon postgres, container web, container worker)
-3. `tofu plan` — on review le diff ensemble avant apply
-4. `tofu apply` — uniquement apres ton GO sur le plan
+| Passphrase state Tofu | `~/.config/zsh/secrets.zsh` (env var `TF_VAR_encryption_passphrase`) | NON (1Password partage) |
+| Token API Scalingo | `~/.config/zsh/secrets.zsh` (env var `SCALINGO_API_TOKEN`) | NON |
+| Secrets Django (chiffres) | `nitrates-iac/envs/staging/secrets.enc.yaml` | OUI (chiffre via SOPS) |
+| State Tofu (chiffre) | `nitrates-iac/envs/staging/terraform.tfstate` | OUI (chiffre via PBKDF2) |
 
 ## En cas de pepin
 
-- **`age-keygen` echoue** : verifier permissions sur `~/.config/sops`.
-- **`sops --encrypt` echoue** : `.sops.yaml` mal forme ou pubkey age incorrecte. Verifier que la regex `path_regex` matche bien le chemin du fichier.
-- **`sops` ne deconne pas le fichier mais Tofu non plus apres** : `sops --decrypt secrets.enc.yaml` doit afficher les valeurs en clair => si oui, c'est OK cote sops.
-- **Tu as expose la cle privee age par erreur (paste publique, log, etc.)** : revoquer = generer une nouvelle cle + `sops updatekeys` + commit. Les valeurs en clair sont compromises => rotation des 3 secrets Django + `tofu apply` pour pousser les nouveaux.
+| Erreur | Cause | Fix |
+|---|---|---|
+| `sops` : `identity did not match any of the recipients` | Ta pubkey n'est pas dans `.sops.yaml`, ou SOPS_AGE_KEY_FILE pas exporte | Verifier `.sops.yaml`, `echo $SOPS_AGE_KEY_FILE`, `source ~/.zshrc` |
+| `tofu plan` : `Unable to read encrypted state file` | Mauvaise passphrase ou pas exportee | `echo $TF_VAR_encryption_passphrase` ; recuperer via 1Password ; source |
+| `tofu plan` : `Could not retrieve the list of available versions for provider Scalingo` | Pas reseau ou `tofu init` jamais fait | `tofu init` |
+| `scalingo --app X env` : `unauthorized` | `SCALINGO_API_TOKEN` invalide / expire | Regenerer un token cote dashboard Scalingo |
+| Tu as expose la cle privee age par erreur (paste publique, log, etc.) | Compromission | Generer une nouvelle cle age + `sops updatekeys` + commit + ROTATION des 3 secrets Django (cf. runbook) |
