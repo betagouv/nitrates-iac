@@ -184,6 +184,46 @@ scalingo --app nitrates-staging run python manage.py changepassword <username>
 
 Interactif. Stocker le nouveau password dans 1Password.
 
+### ProConnect : provisionner / revoquer un admin
+
+Le simulateur nitrates utilise ProConnect comme SSO admin. Aucune creation
+de compte spontanee : seuls les emails pre-provisionnes peuvent se connecter.
+
+```bash
+# Provisionner (acces admin classique)
+scalingo --app nitrates-staging run \
+  python manage.py provision_admin --email max@example.com --name "Max"
+
+# Provisionner (superuser : acces a tout)
+scalingo --app nitrates-staging run \
+  python manage.py provision_admin --email foo@bar.fr --superuser
+
+# Revoquer (le compte reste, mais perd is_staff/is_superuser)
+scalingo --app nitrates-staging run \
+  python manage.py provision_admin --email foo@bar.fr --revoke
+```
+
+Idempotent : on peut rejouer N fois sans risque. La 1ere connexion
+ProConnect remplit `proconnect_sub` qui sert ensuite de cle de
+reconciliation primaire (l'email reste fallback).
+
+### ProConnect : rotation client_secret
+
+```bash
+# 1. Generer un nouveau secret cote console partenaires ProConnect
+#    (https://partenaires.proconnect.gouv.fr/), copier la valeur.
+
+# 2. Editer SOPS
+cd ~/Data/betagouv/dev/nitrates-iac/envs/staging
+sops secrets.enc.yaml
+# Remplacer proconnect_client_secret, sauvegarder.
+
+# 3. Pousser
+tofu apply
+# L'app redemarre, tous les flows OIDC en cours sont casse mais les
+# sessions Django actives restent valides (cookie sessionid).
+```
+
 ### Password Postgres (limitation Scalingo)
 
 Le user Postgres par defaut (`<app>_st_<n>`, ex `nitrates_st_9834`) est **protege patroni**. Pas rotable par `ALTER USER`, ni supprimable.

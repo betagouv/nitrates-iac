@@ -119,6 +119,21 @@ Voir la [doc OpenTofu key rotation](https://opentofu.org/docs/language/state/enc
 4. Retirer le fallback de `encryption.tf`, retirer `TF_VAR_encryption_passphrase_old` du shell
 5. Commit le state re-chiffre
 
+## Inventaire des secrets staging
+
+Cles dans `envs/staging/secrets.enc.yaml` (chiffrees SOPS, exposees comme env vars Scalingo via `secrets.tf`) :
+
+| Cle YAML | Env var Scalingo | Source / rotation |
+|---|---|---|
+| `django_secret_key` | `DJANGO_SECRET_KEY` | `openssl rand -base64 50 \| tr -d '\n'` |
+| `django_hash_salt_key` | `DJANGO_HASH_SALT_KEY` | `openssl rand -base64 50 \| tr -d '\n'` |
+| `django_admin_url` | `DJANGO_ADMIN_URL` | `echo "$(openssl rand -hex 4)-admin/"` |
+| `proconnect_client_id` | `PROCONNECT_CLIENT_ID` | Console partenaires ProConnect |
+| `proconnect_client_secret` | `PROCONNECT_CLIENT_SECRET` | Console partenaires ProConnect (rotation = recreer cote ProConnect) |
+| `proconnect_domain` | `PROCONNECT_DOMAIN` | Doc ProConnect ([valeur_ac_domain](https://partenaires.proconnect.gouv.fr/docs/ressources/valeur_ac_domain)). Integration : `fca.integ01.dev-agentconnect.fr`. Prod : `auth.agentconnect.gouv.fr`. |
+
+Le domaine ProConnect n'est pas un secret au sens strict mais on le range avec les autres pour eviter un hardcode dans `main.tf` et faciliter la bascule integration -> prod.
+
 ## Modele de menace
 
 Ce qui est **chiffre dans le repo git** (donc safe a pousser sur betagouv public) :
