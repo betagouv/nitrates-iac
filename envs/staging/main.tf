@@ -40,6 +40,16 @@ locals {
     # A repasser a "False" le jour de la mise en ligne publique.
     DJANGO_LOCKDOWN_BEHIND_LOGIN    = "True"
 
+    # Workers gunicorn. Lu par bin/start_web.sh.
+    # Container M (512 MiB RAM) : ~314 MiB par worker au preload, donc 2 max.
+    # Ajuster a la hausse si on passe sur un container plus gros.
+    WEB_CONCURRENCY                 = "2"
+
+    # Affiche les panneaux de debug (resolution catalogue, chemin parcouru)
+    # dans le simulateur. Active en staging pour permettre aux intras de
+    # diagnostiquer les resultats. A repasser a "False" en production.
+    DJANGO_NITRATES_FORM_DEBUG_PANELS = "True"
+
     # GDAL installe via Aptfile (gdal-bin + libgdal-dev) sur scalingo-24.
     # Ces vars rendent les libs apt visibles depuis le runtime Python/Django.
     # Cf. https://doc.scalingo.com/platform/app/app-with-gdal
