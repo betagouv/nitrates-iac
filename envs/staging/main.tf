@@ -66,10 +66,18 @@ module "nitrates_staging" {
   project_id      = "prj-b0e875d3-5bfb-4a5d-8f0f-da5ea321a588" # incubateur-agriculture/nitrates (Min. Agriculture, ne PAS changer)
   stack           = "scalingo-24"
   force_https     = true
-  postgresql_plan = "postgresql-starter-4096"
-  web_size        = "S"
-  web_amount      = 1
-  worker_amount   = 0
+  # postgresql-starter-2048 (2 GiB RAM PG) : DB nitrates = 169 MB de donnees,
+  # largement sous 1 GB. shared_buffers ~512 MB suffit. Si import ZV Sandre
+  # OOM par manque de maintenance_work_mem, remonter a 4096.
+  postgresql_plan = "postgresql-starter-2048"
+
+  # web_size M (512 MiB RAM) : empreinte Django nitrates apres lazy-load
+  # (~495 MiB en pic charge legere). Container S (256 MiB) insuffisant.
+  # Reconcilier le drift avec ce qui tourne reellement sur Scalingo.
+  web_size          = "M"
+  web_amount        = 1
+  worker_amount     = 0
+  manage_containers = true
 
   env_vars           = local.env_vars
   sensitive_env_vars = local.sensitive_env_vars
