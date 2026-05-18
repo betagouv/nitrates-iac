@@ -14,12 +14,15 @@ locals {
     COMPRESS_ENABLED                = "False"
     DISABLE_COLLECTSTATIC           = "1"
     NPM_NO_BUILD                    = "true"
-    DJANGO_AWS_S3_ENDPOINT_URL      = "https://noop.invalid"
-    DJANGO_AWS_ACCESS_KEY_ID        = "noop"
-    DJANGO_AWS_SECRET_ACCESS_KEY    = "noop"
-    DJANGO_AWS_STORAGE_BUCKET_NAME  = "noop"
-    DJANGO_AWS_UPLOAD_BUCKET_NAME   = "noop"
-    DJANGO_AWS_S3_REGION_NAME       = "fr-par"
+    # Cellar (Clever Cloud) S3-compatible. Endpoint + credentials dans
+    # secrets.tf via sops. Bucket et region ici (pas des secrets).
+    # NOTE MVP2 : 1 seul bucket pour staging tant que la prod n'existe pas.
+    # Quand prod : demander a Denis un 2e bucket `bucket-nitrates-prod`
+    # (envergo hardcode `location = "media"` dans MediaRootS3Boto3Storage
+    # donc 1 bucket partage staging+prod collisionnerait sous media/).
+    DJANGO_AWS_STORAGE_BUCKET_NAME  = "bucket-nitrates"
+    DJANGO_AWS_UPLOAD_BUCKET_NAME   = "bucket-nitrates"
+    DJANGO_AWS_S3_REGION_NAME       = "us-east-1"
     SENDINBLUE_API_KEY              = "noop"
     SENDINBLUE_WEBHOOK_SECRET       = "noop"
     SENTRY_DSN                      = "https://0@0.ingest.sentry.io/0"
